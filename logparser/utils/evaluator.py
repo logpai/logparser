@@ -21,6 +21,9 @@ from scipy.special import comb
 def evaluate(groundtruth, parsedresult):
     """Evaluation function to benchmark log parsing accuracy
 
+    When both files have a LineId column, match labelled lines by their
+    unique IDs. Otherwise retain the positional order of the input files.
+
     Arguments
     ---------
         groundtruth : str
@@ -35,10 +38,17 @@ def evaluate(groundtruth, parsedresult):
     """
     df_groundtruth = pd.read_csv(groundtruth)
     df_parsedlog = pd.read_csv(parsedresult)
-    # Remove invalid groundtruth event Ids
-    non_empty_log_ids = df_groundtruth[~df_groundtruth["EventId"].isnull()].index
-    df_groundtruth = df_groundtruth.loc[non_empty_log_ids]
-    df_parsedlog = df_parsedlog.loc[non_empty_log_ids]
+    # Keep the original row index for files without LineId.
+    df_groundtruth = df_groundtruth[df_groundtruth["EventId"].notnull()]
+    if "LineId" in df_groundtruth and "LineId" in df_parsedlog:
+        for frame in (df_groundtruth, df_parsedlog):
+            if frame["LineId"].isnull().any() or not frame["LineId"].is_unique:
+                raise ValueError("LineId must be present and unique in each file")
+        df_groundtruth = df_groundtruth.set_index("LineId")
+        df_parsedlog = df_parsedlog.set_index("LineId")
+        if not df_groundtruth.index.isin(df_parsedlog.index).all():
+            raise ValueError("Parsed result is missing a labelled groundtruth LineId")
+    df_parsedlog = df_parsedlog.loc[df_groundtruth.index]
     (precision, recall, f_measure, accuracy) = get_accuracy(
         df_groundtruth["EventId"], df_parsedlog["EventId"]
     )
