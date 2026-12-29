@@ -15,7 +15,6 @@
 # =========================================================================
 
 import pandas as pd
-from scipy.special import comb
 
 
 def evaluate(groundtruth, parsedresult):
@@ -69,50 +68,49 @@ def get_accuracy(series_groundtruth, series_parsedlog, debug=False):
         f_measure : float
         accuracy : float
     """
-    series_groundtruth_valuecounts = series_groundtruth.value_counts()
-    real_pairs = 0
-    for count in series_groundtruth_valuecounts:
-        if count > 1:
-            real_pairs += comb(count, 2)
+    # Count only observed template intersections. A dense cross-tabulation
+    # would need one cell per possible pair of templates.
+    events = pd.DataFrame({"parsed": series_parsedlog, "truth": series_groundtruth})
+    overlaps = events.groupby(["parsed", "truth"], sort=False, observed=True).size()
+    parsed_counts = series_parsedlog.value_counts().to_dict()
+    truth_counts = series_groundtruth.value_counts().to_dict()
 
-    series_parsedlog_valuecounts = series_parsedlog.value_counts()
-    parsed_pairs = 0
-    for count in series_parsedlog_valuecounts:
-        if count > 1:
-            parsed_pairs += comb(count, 2)
+    def pairs(counts):
+        return sum(n * (n - 1) // 2 for n in counts)
 
-    accurate_pairs = 0
-    accurate_events = 0  # determine how many lines are correctly parsed
-    for parsed_eventId in series_parsedlog_valuecounts.index:
-        logIds = series_parsedlog[series_parsedlog == parsed_eventId].index
-        series_groundtruth_logId_valuecounts = series_groundtruth[logIds].value_counts()
-        error_eventIds = (
-            parsed_eventId,
-            series_groundtruth_logId_valuecounts.index.tolist(),
-        )
-        error = True
-        if series_groundtruth_logId_valuecounts.size == 1:
-            groundtruth_eventId = series_groundtruth_logId_valuecounts.index[0]
-            if (
-                logIds.size
-                == series_groundtruth[series_groundtruth == groundtruth_eventId].size
-            ):
-                accurate_events += logIds.size
-                error = False
-        if error and debug:
+    real_pairs = pairs(truth_counts.values())
+    parsed_pairs = pairs(parsed_counts.values())
+    accurate_pairs = pairs(overlaps.tolist())
+    accurate_events = 0
+    if debug:
+        matches = {}
+    for (parsed_id, truth_id), count in overlaps.items():
+        if debug:
+            matches.setdefault(parsed_id, {})[truth_id] = count
+        # The two clusters must coincide, not just share a majority.
+        if count == parsed_counts[parsed_id] == truth_counts[truth_id]:
+            accurate_events += count
+
+    if debug:
+        for parsed_id, count in parsed_counts.items():
+            if count == 0:
+                continue
+            counts = matches.get(parsed_id, {})
+            ids = sorted(counts, key=counts.get, reverse=True)
+            if len(ids) == 1 and count == truth_counts[ids[0]]:
+                continue
             print(
                 "(parsed_eventId, groundtruth_eventId) =",
-                error_eventIds,
+                (parsed_id, ids),
                 "failed",
-                logIds.size,
+                count,
                 "messages",
             )
-        for count in series_groundtruth_logId_valuecounts:
-            if count > 1:
-                accurate_pairs += comb(count, 2)
 
-    precision = float(accurate_pairs) / parsed_pairs
-    recall = float(accurate_pairs) / real_pairs
-    f_measure = 2 * precision * recall / (precision + recall)
-    accuracy = float(accurate_events) / series_groundtruth.size
+    # A parser that only emits singletons predicts no positive pairs.
+    precision = accurate_pairs / parsed_pairs if parsed_pairs else 0.0
+    recall = accurate_pairs / real_pairs if real_pairs else 0.0
+    total_pairs = parsed_pairs + real_pairs
+    f_measure = 2 * accurate_pairs / total_pairs if total_pairs else 0.0
+    accuracy = accurate_events / series_groundtruth.size if series_groundtruth.size else 0.0
     return precision, recall, f_measure, accuracy
