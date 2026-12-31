@@ -87,7 +87,7 @@ class LogParser:
 
         currentDepth = 1
         for token in seq:
-            if currentDepth >= self.depth or currentDepth > seqLen:
+            if currentDepth >= self.depth:
                 break
 
             if token in parentn.childD:
@@ -116,12 +116,7 @@ class LogParser:
 
         currentDepth = 1
         for token in logClust.logTemplate:
-            # Add current log cluster to the leaf node
-            if currentDepth >= self.depth or currentDepth > seqLen:
-                if len(parentn.childD) == 0:
-                    parentn.childD = [logClust]
-                else:
-                    parentn.childD.append(logClust)
+            if currentDepth >= self.depth:
                 break
 
             # If token not matched in this layer of existing tree.
@@ -160,9 +155,18 @@ class LogParser:
 
             currentDepth += 1
 
+        # Short messages can run out of tokens before reaching the depth limit.
+        if not parentn.childD:
+            parentn.childD = [logClust]
+        else:
+            parentn.childD.append(logClust)
+
     # seq1 is template
     def seqDist(self, seq1, seq2):
         assert len(seq1) == len(seq2)
+        if not seq1:
+            return 1.0, 0
+
         simTokens = 0
         numOfPar = 0
 
@@ -265,7 +269,7 @@ class LogParser:
 
         print(pStr)
 
-        if node.depth == self.depth:
+        if isinstance(node.childD, list):
             return 1
         for child in node.childD:
             self.printTree(node.childD[child], dep + 1)
